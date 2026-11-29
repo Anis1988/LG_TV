@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.telephony.TelephonyManager;
 import android.util.Log;
 import java.util.concurrent.ExecutorService;
@@ -11,10 +12,13 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 /**
- * Pauses and mutes the TV when a call rings or is answered, and undoes it when the call ends.
- * Only restores what it changed itself, and only acts if the TV is on.
+ * Pauses and mutes the TV when a call rings, is answered or is dialed, and puts it back the way
+ * it was when the call ends: a TV that was paused or muted before the call stays that way.
+ * The decisions are in CallPause; this only feeds it the phone's call states.
  */
 public class CallReceiver extends BroadcastReceiver {
+    // One at a time and in order, so the end of a call never overtakes its start
+    // (a missed call can end while the TV is still being paused).
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
     static boolean enabled(Context ctx) {
@@ -29,42 +33,61 @@ public class CallReceiver extends BroadcastReceiver {
         return ctx.getSharedPreferences(TvClient.PREFS, Context.MODE_PRIVATE);
     }
 
-    /** One TV command; a refusal (e.g. "play" when nothing is paused) doesn't stop the others. */
-    private static void step(TvClient tv, String uri, Boolean mute) {
-        try {
-            tv.request(uri, mute == null ? null : new JSONObject().put("mute", mute));
-        } catch (Exception e) {
-            Log.i("TvCall", uri + " skipped: " + e.getMessage());
-        }
-    }
-
     @Override
     public void onReceive(Context ctx, Intent intent) {
-        if (!TelephonyManager.ACTION_PHONE_STATE_CHANGED.equals(intent.getAction()) || !enabled(ctx)) return;
+        if (!TelephonyManager.ACTION_PHONE_STATE_CHANGED.equals(intent.getAction())) return;
         String phone = intent.getStringExtra(TelephonyManager.EXTRA_STATE);
         if (phone == null) return;
         boolean inCall = !TelephonyManager.EXTRA_STATE_IDLE.equals(phone);
-        boolean pausedByUs = prefs(ctx).getBoolean("callPaused", false);
-        // Android sends each state more than once; only act on a real change.
-        if (inCall == pausedByUs) return;
+        // Turned off in Setup: start nothing new, but still put back a TV paused before that.
+        if (inCall && !enabled(ctx)) return;
 
+        Context app = ctx.getApplicationContext();
         PendingResult result = goAsync();
         worker.execute(() -> {
-            TvClient tv = TvClient.get(ctx);
-            if (inCall) {
-                String state = tv.powerState();
-                if ("on".equals(state) || "screen_off".equals(state)) {
-                    prefs(ctx).edit().putBoolean("callPaused", true).apply();
-                    // Mute first (works everywhere, incl. live TV), then pause if something is playing.
-                    step(tv, "ssap://audio/setMute", true);
-                    step(tv, "ssap://media.controls/pause", null);
-                }
-            } else {
-                prefs(ctx).edit().putBoolean("callPaused", false).apply();
-                step(tv, "ssap://audio/setMute", false);
-                step(tv, "ssap://media.controls/play", null);
+            try {
+                CallPause pause = create(app);
+                if (inCall) pause.callStarted();
+                else pause.callEnded();
+            } catch (Exception e) {
+                Log.w("TvCall", "Call pause failed", e);
+            } finally {
+                result.finish();
             }
-            result.finish();
         });
+    }
+
+    private static CallPause create(Context ctx) {
+        TvClient tv = TvClient.get(ctx);
+        SharedPreferences prefs = prefs(ctx);
+        return new CallPause(
+            new CallPause.Tv() {
+                @Override
+                public String powerState() {
+                    return tv.powerState();
+                }
+
+                @Override
+                public JSONObject request(String uri, JSONObject payload) throws Exception {
+                    return tv.request(uri, payload);
+                }
+            },
+            new CallPause.Store() {
+                @Override
+                public String load(String key) {
+                    return prefs.getString(key, null);
+                }
+
+                @Override
+                public void save(String key, String value) {
+                    SharedPreferences.Editor e = prefs.edit();
+                    if (value == null) e.remove(key);
+                    else e.putString(key, value);
+                    e.commit(); // on the worker thread: on disk before the TV is touched
+                }
+            },
+            System::currentTimeMillis,
+            () -> System.currentTimeMillis() - SystemClock.elapsedRealtime(),
+            (msg) -> Log.i("TvCall", msg));
     }
 }

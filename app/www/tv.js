@@ -27,6 +27,8 @@ const store = {
 };
 
 const TV = {
+  store,
+  PAIR_VERSION,
   ip: store.get("tvIp") || "",
   ready: false,
   pairing: false,

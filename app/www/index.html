@@ -190,6 +190,8 @@
   .set-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .set-text b { font-size: 15px; }
   .set-text span { font-size: 13px; color: var(--muted); }
+  .key-st { flex: none; font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+  .key-st.on { color: var(--good); }
   .tgl { position: relative; width: 56px; height: 32px; flex: none; border-radius: 16px; background: #8a90a0; transition: background .2s; }
   .tgl i { position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.3); transition: left .2s; }
   .tgl.on { background: #1fbf76; }
@@ -713,6 +715,11 @@
         <p class="note">Phone and TV must be on the same Wi-Fi. For power-on, enable <b>Settings → General → Devices → TV Management → Turn on via Wi-Fi</b> on the TV.</p>
       </div>
       <div class="card glass">
+        <p class="label">🗝️ Keys</p>
+        <div id="keysList"></div>
+        <p class="note">Kept only on this phone. Values are never shown here.</p>
+      </div>
+      <div class="card glass">
         <p class="label">App version</p>
         <div class="row" style="align-items:center">
           <span style="flex:1;font-weight:600" id="verText">–</span>
@@ -833,11 +840,25 @@ const press = (name) => act("button", { name });
 
 /* Tabs with sliding indicator */
 const TABS = ["remote", "apps", "more", "tvhome", "settings"];
+/* 🗝️ Keys: what the app keeps on the phone, as Set up / Missing (never the value) */
+const KEYS = [
+  { name: "TV pairing key", why: "Lets this phone control the TV. Made when you press Accept on the TV.", where: "TV address below → Find TV on Wi-Fi or Connect, then Accept on the TV",
+    has: () => !!(TV.store.get("tvKey") && TV.store.get("pairVersion") === TV.PAIR_VERSION) },
+  { name: "TV network address (MAC)", why: "Turns the TV on from the app, widget, tile and voice (Wake-on-LAN).", where: "Saved by itself when the app connects while the TV is on",
+    has: () => !!TV.store.get("tvMac") },
+];
+let keysHtml = "";
+function renderKeys() {
+  const html = KEYS.map((k) => { const on = k.has(); return `<div class="set-row"><div class="set-text"><b>${k.name}</b><span>${k.why}</span><span>${k.where}</span></div><span class="key-st${on ? " on" : ""}">${on ? "✓ Set up" : "○ Missing"}</span></div>`; }).join("");
+  if (html !== keysHtml) $("keysList").innerHTML = keysHtml = html;
+}
+
 function showTab(name) {
   document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("show", p.dataset.page === name));
   $("indicator").style.transform = `translateX(${TABS.indexOf(name) * 100}%)`;
   if (name === "more" && TV.ready) loadPicture();
+  if (name === "settings") renderKeys();
 }
 document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => { buzz(6); showTab(b.dataset.tab); }));
 document.querySelectorAll("[data-goto]").forEach((b) => (b.onclick = () => showTab(b.dataset.goto)));
@@ -922,6 +943,7 @@ async function refresh() {
   document.querySelectorAll(".chip").forEach((el) => el.classList.toggle("active", el.dataset.app === s.appId));
   if (s.connected && !wasConnected) loadLists();
   wasConnected = s.connected;
+  renderKeys();
 }
 
 async function loadLists() {

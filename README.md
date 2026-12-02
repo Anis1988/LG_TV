@@ -37,6 +37,7 @@ First launch: open **Setup**, tap **Find TV on Wi-Fi** (or type the IP), then ac
   over the lock screen), app-icon shortcuts, pause/mute during phone calls
 - **TV Home tab:** turns off LG home ads, suggestions and channels, removes junk apps — only after you confirm
 - **App:** light/dark/auto theme, update banner from GitHub Releases
+- **🗝️ Keys (Setup):** shows the TV pairing key and the TV's MAC (for power-on) as ✓ Set up / ○ Missing with where each comes from; values are never shown
 
 Releases: every push to `main` that changes the app builds the APK on GitHub Actions and publishes the next version (v1.13.0 → v1.14.0) as a GitHub Release. A `v*` tag still sets a version by hand.
 For power-on, enable *Settings → General → Devices → TV Management → Turn on via Wi-Fi* on the TV.
@@ -51,6 +52,6 @@ node tv-test.js <tv-ip>    # pair once, creates tv-key.json
 node server.js             # open http://localhost:8787
 ```
 
-Add `"mac": "AA:BB:CC:DD:EE:FF"` to `tv-key.json` to enable the Wake button.
+The Wake button needs the TV's MAC: `server.js` saves it to `tv-key.json` by itself the first time it connects while the TV is on (or add `"mac": "AA:BB:CC:DD:EE:FF"` by hand). The dashboard only answers pages from this PC (other websites can't use it).
 
 `tv-key.json` holds the pairing key and is git-ignored.

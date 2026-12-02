@@ -10,7 +10,9 @@ process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 const ip = process.argv[2] || "192.168.50.96";
 const message = process.argv[3] || "Hello from Claude 👋";
 const keyFile = path.join(__dirname, "tv-key.json");
-const savedKey = fs.existsSync(keyFile) ? JSON.parse(fs.readFileSync(keyFile, "utf8")).key : undefined;
+// Keep what else is in the file (e.g. "mac" for Wake) when saving the key.
+const saved = fs.existsSync(keyFile) ? JSON.parse(fs.readFileSync(keyFile, "utf8")) : {};
+const savedKey = saved.key;
 
 const manifest = require("./manifest");
 
@@ -47,12 +49,13 @@ function connect(url) {
         return;
       }
       if (msg.type === "registered") {
-        fs.writeFileSync(keyFile, JSON.stringify({ ip, key: msg.payload["client-key"] }, null, 2));
+        fs.writeFileSync(keyFile, JSON.stringify({ ...saved, ip, key: msg.payload["client-key"] }, null, 2));
         console.log("Paired.");
         const info = await request("ssap://com.webos.service.update/getCurrentSWInformation");
-        console.log(`Model: ${info.payload.model_name || "?"}  webOS firmware: ${info.payload.product_name || "?"} ${info.payload.major_ver || ""}.${info.payload.minor_ver || ""}`);
+        const sw = info.payload || {};
+        console.log(`Model: ${sw.model_name || "?"}  webOS firmware: ${sw.product_name || "?"} ${sw.major_ver || ""}.${sw.minor_ver || ""}`);
         const app = await request("ssap://com.webos.applicationManager/getForegroundAppInfo");
-        console.log(`Currently open app: ${app.payload.appId}`);
+        console.log(`Currently open app: ${app.payload?.appId || "?"}`);
         await request("ssap://system.notifications/createToast", { message });
         console.log(`Showed message on TV: "${message}"`);
         ws.close();

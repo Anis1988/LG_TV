@@ -382,7 +382,9 @@ public class TvSocketPlugin extends Plugin {
             @Override
             public void onOpen(WebSocket ws, Response response) {
                 opened = true;
-                sockets.put(id, ws);
+                // Two quick opens for one id: keep the newest, close the other instead of leaking it.
+                WebSocket prev = sockets.put(id, ws);
+                if (prev != null && prev != ws) prev.cancel();
                 call.resolve();
             }
 

@@ -287,7 +287,9 @@ const TV = {
   async _rememberMac() {
     try {
       const info = await this.request("ssap://com.webos.service.connectionmanager/getinfo");
-      const mac = info.wiredInfo?.macAddress || info.wifiInfo?.macAddress;
+      // A TV on Wi-Fi only wakes for its Wi-Fi MAC, so prefer the network it's connected on.
+      const { wiredInfo: wired, wifiInfo: wifi } = info;
+      const mac = (wifi?.state === "connected" && wired?.state !== "connected" ? wifi.macAddress : null) || wired?.macAddress || wifi?.macAddress;
       if (mac) { store.set("tvMac", mac); this._syncNative(); }
     } catch {}
   },

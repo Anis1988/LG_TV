@@ -15,7 +15,6 @@ const PORT = 8787;
 const keyFile = path.join(__dirname, "tv-key.json");
 const config = JSON.parse(fs.readFileSync(keyFile, "utf8"));
 const TV_IP = config.ip;
-const TV_MAC = config.mac; // for Wake-on-LAN
 
 let ws = null;
 let ready = false;
@@ -44,7 +43,9 @@ function connectTV() {
           config.key = msg.payload["client-key"];
           fs.writeFileSync(keyFile, JSON.stringify(config, null, 2));
         }
+        rememberMac();
       }
+      if (msg.type === "error") console.log(`TV refused the connection: ${msg.error}`);
       return;
     }
     const p = pending.get(msg.id);
@@ -74,6 +75,20 @@ function request(uri, payload = {}) {
   });
 }
 
+// Learn the TV's MAC while it's on, so Wake works later without editing tv-key.json.
+// Prefer the connected network: a TV on Wi-Fi only wakes for its Wi-Fi MAC.
+async function rememberMac() {
+  if (config.mac) return;
+  try {
+    const { wiredInfo: wired, wifiInfo: wifi } = await request("ssap://com.webos.service.connectionmanager/getinfo");
+    const mac = (wifi?.state === "connected" && wired?.state !== "connected" ? wifi.macAddress : null) || wired?.macAddress || wifi?.macAddress;
+    if (!mac) return;
+    config.mac = mac;
+    fs.writeFileSync(keyFile, JSON.stringify(config, null, 2));
+    console.log(`Saved the TV's MAC (${mac}) for Wake.`);
+  } catch {}
+}
+
 // Remote buttons (arrows, OK, back, home...) go through a separate pointer socket.
 async function pressButton(name) {
   if (!pointer || pointer.readyState !== WebSocket.OPEN) {
@@ -88,8 +103,8 @@ async function pressButton(name) {
 }
 
 function wakeOnLan() {
-  if (!TV_MAC) throw new Error('Add "mac" to tv-key.json to use Wake');
-  const mac = Buffer.from(TV_MAC.replace(/[^0-9a-f]/gi, ""), "hex");
+  if (!config.mac) throw new Error('Turn the TV on once with this running (or add "mac" to tv-key.json) to use Wake');
+  const mac = Buffer.from(config.mac.replace(/[^0-9a-f]/gi, ""), "hex");
   const packet = Buffer.concat([Buffer.alloc(6, 0xff), ...Array(16).fill(mac)]);
   const sock = dgram.createSocket("udp4");
   sock.bind(() => {
@@ -137,7 +152,11 @@ async function runAction(action, body) {
     case "status": return status();
     case "powerOn": wakeOnLan(); return { sent: true };
     case "mute": return request("ssap://audio/setMute", { mute: !!body.mute });
-    case "setVolume": return request("ssap://audio/setVolume", { volume: Math.max(0, Math.min(100, +body.volume)) });
+    case "setVolume": {
+      const v = Number(body.volume);
+      if (!Number.isFinite(v)) throw new Error("Volume must be a number");
+      return request("ssap://audio/setVolume", { volume: Math.max(0, Math.min(100, Math.round(v))) });
+    }
     case "button": return pressButton(String(body.name).toUpperCase()).then(() => ({}));
     case "toast": return request("ssap://system.notifications/createToast", { message: String(body.message).slice(0, 200) });
     case "launch": return request("ssap://system.launcher/launch", { id: body.id });
@@ -165,7 +184,17 @@ function proxyIcon(url, res) {
   }).on("error", () => res.writeHead(502).end());
 }
 
+// Only pages from this PC may drive the TV: refuses other websites' requests (cross-site
+// POSTs carry their own Origin) and DNS-rebinding tricks (a foreign Host name).
+function fromThisPc(req) {
+  const host = req.headers.host || "";
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(host.replace(/:\d+$/, ""))) return false;
+  const origin = req.headers.origin;
+  return !origin || origin === `http://${host}`;
+}
+
 http.createServer((req, res) => {
+  if (!fromThisPc(req)) { res.writeHead(403).end(); return; }
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (req.method === "GET" && url.pathname === "/") {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
